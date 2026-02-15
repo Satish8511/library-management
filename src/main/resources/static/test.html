@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <title>Frontend Tests - Library Manager</title>
+    <link rel="stylesheet" href="https://unpkg.com/mocha/mocha.css" />
+    <style>
+        body {
+            font-family: sans-serif;
+        }
+
+        #app-mock {
+            display: none;
+        }
+
+        /* Hidden container for DOM testing */
+    </style>
+</head>
+
+<body>
+    <div id="mocha"></div>
+
+    <!-- Hidden DOM elements required by app.js functions -->
+    <div id="app-mock">
+        <div id="toast"></div>
+
+        <!-- Navigation -->
+        <ul class="nav-links">
+            <li></li>
+            <li></li>
+            <li></li>
+            <li></li>
+        </ul>
+        <div id="dashboard-view" class="view active"></div>
+        <div id="books-view" class="view"></div>
+        <div id="members-view" class="view"></div>
+        <div id="transactions-view" class="view"></div>
+
+        <!-- Dashboard Stats -->
+        <span id="total-books-count"></span>
+        <span id="active-members-count"></span>
+        <span id="active-loans-count"></span>
+        <tbody id="recent-transactions-table"></tbody>
+
+        <!-- Books -->
+        <input id="search-books" type="text">
+        <tbody id="books-table-body"></tbody>
+
+        <!-- Forms -->
+        <form id="add-book-form"></form>
+        <input id="new-book-isbn">
+        <input id="new-book-title">
+        <input id="new-book-author">
+        <input id="new-book-publisher">
+        <input id="new-book-copies">
+        <div id="add-book-modal" class="modal"></div>
+
+        <!-- Members -->
+        <tbody id="members-table-body"></tbody>
+
+        <!-- Circulation -->
+        <tbody id="active-loans-table"></tbody>
+        <form id="borrow-form"></form>
+        <input id="borrow-member-id">
+        <input id="borrow-book-id">
+    </div>
+
+    <!-- Test Framework -->
+    <script src="https://unpkg.com/chai/chai.js"></script>
+    <script src="https://unpkg.com/mocha/mocha.js"></script>
+    <script src="https://unpkg.com/sinon/pkg/sinon.js"></script>
+
+    <!-- App Logic (Loaded after framework) -->
+    <script>mocha.setup('bdd');</script>
+
+    <!-- Load app.js but we need to prevent immediate execution of DOMContentLoaded -->
+    <!-- We will rely on overwriting window.fetch before tests run -->
+    <script src="js/app.js"></script>
+
+    <!-- Test Suites -->
+    <script>
+        const expect = chai.expect;
+
+        describe('Library Management Frontend Tests', function () {
+
+            let sandbox;
+
+            beforeEach(function () {
+                sandbox = sinon.createSandbox();
+                // Reset DOM elements mock
+                document.getElementById('books-table-body').innerHTML = '';
+                document.getElementById('toast').className = 'toast';
+            });
+
+            afterEach(function () {
+                sandbox.restore();
+            });
+
+            describe('Infrastructure', function () {
+                it('should have access to Mocha, Chai, and Sinon', function () {
+                    expect(mocha).to.exist;
+                    expect(chai).to.exist;
+                    expect(sinon).to.exist;
+                });
+
+                it('should have loaded app.js logic', function () {
+                    expect(typeof showView).to.equal('function');
+                    expect(typeof fetchBooks).to.equal('function');
+                });
+            });
+
+            describe('UI Utilities', function () {
+                it('showToast should make the toast visible', function () {
+                    const toast = document.getElementById('toast');
+                    showToast('Test Message');
+                    expect(toast.textContent).to.equal('Test Message');
+                    expect(toast.className).to.include('show');
+                });
+            });
+
+            describe('Book Management', function () {
+                it('fetchBooks should populate the table with data', async function () {
+                    // Mock Response
+                    const mockBooks = [
+                        { id: 1, isbn: '111', title: 'Test Book', author: 'Tester', availableCopies: 5, totalCopies: 5 }
+                    ];
+
+                    // Stub fetch
+                    const fetchStub = sandbox.stub(window, 'fetch').resolves({
+                        ok: true,
+                        json: async () => mockBooks
+                    });
+
+                    // Execute
+                    await fetchBooks();
+
+                    // Assert
+                    const tbody = document.getElementById('books-table-body');
+                    expect(fetchStub.calledWith('http://localhost:8080/api/books')).to.be.true;
+                    expect(tbody.innerHTML).to.include('Test Book');
+                    expect(tbody.innerHTML).to.include('111');
+                });
+
+                it('handleAddBook should send POST request with correct payload', async function () {
+                    // Mock Inputs
+                    document.getElementById('new-book-isbn').value = '999';
+                    document.getElementById('new-book-title').value = 'New Book';
+                    document.getElementById('new-book-author').value = 'New Author';
+                    document.getElementById('new-book-copies').value = '10';
+
+                    // Stub Fetch
+                    const fetchStub = sandbox.stub(window, 'fetch').resolves({
+                        ok: true,
+                        json: async () => ({})
+                    });
+
+                    // Mock Event
+                    const event = { preventDefault: sandbox.spy() };
+
+                    // Execute
+                    await handleAddBook(event);
+
+                    // Assert
+                    expect(event.preventDefault.calledOnce).to.be.true;
+                    expect(fetchStub.calledOnce).to.be.true;
+
+                    const callArgs = fetchStub.getCall(0).args;
+                    expect(callArgs[0]).to.include('/books');
+                    expect(callArgs[1].method).to.equal('POST');
+
+                    const payload = JSON.parse(callArgs[1].body);
+                    expect(payload.isbn).to.equal('999');
+                    expect(payload.title).to.equal('New Book');
+                });
+            });
+
+            describe('Transaction Management', function () {
+                it('handleBorrow should send POST request', async function () {
+                    // Mock Inputs
+                    document.getElementById('borrow-member-id').value = '1';
+                    document.getElementById('borrow-book-id').value = '2';
+
+                    const fetchStub = sandbox.stub(window, 'fetch');
+
+                    // 1st call: The borrow request (mock success)
+                    fetchStub.onCall(0).resolves({
+                        ok: true,
+                        json: async () => ({ id: 101, status: 'BORROWED' })
+                    });
+
+                    // 2nd call: fetchActiveLoans updates (mock empty)
+                    fetchStub.onCall(1).resolves({
+                        ok: true,
+                        json: async () => []
+                    });
+
+
+                    const event = { preventDefault: sandbox.spy() };
+
+                    await handleBorrow(event);
+
+                    expect(fetchStub.called).to.be.true;
+                    const callArgs = fetchStub.getCall(0).args;
+                    expect(callArgs[0]).to.include('/transactions/borrow');
+
+                    const payload = JSON.parse(callArgs[1].body);
+                    expect(payload.memberId).to.equal(1);
+                    expect(payload.bookId).to.equal(2);
+                });
+            });
+
+        });
+
+        mocha.run();
+    </script>
+</body>
+
+</html>
